@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	policy "github.com/xquantumtrust/core/packages/policy-engine"
 	"github.com/xquantumtrust/core/packages/protocol"
 )
 
@@ -139,7 +140,12 @@ func failure(err error) string {
 	}
 }
 
-func (s *Scanner) Scan(ctx context.Context, input string) (protocol.Report, error) {
+func (s *Scanner) Scan(ctx context.Context, input string) (report protocol.Report, err error) {
+	defer func() {
+		if err == nil {
+			policy.Evaluate(&report)
+		}
+	}()
 	host, err := Domain(input)
 	if err != nil {
 		return protocol.Report{}, err
