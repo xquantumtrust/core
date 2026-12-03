@@ -1,0 +1,6 @@
+bin/
+go.work.sum
+*.key
+*.pem
+.env
+.DS_Store
