@@ -5,11 +5,16 @@ import (
 	"fmt"
 	"os"
 	"runtime/debug"
+
+	tlsscanner "github.com/xquantumtrust/core/apps/tls-scanner"
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "scan" {
+		os.Exit(scan(os.Args[2:], os.Stdout, os.Stderr, func(o tlsscanner.Options) (observer, error) { return tlsscanner.New(o) }))
+	}
 	if len(os.Args) != 2 || os.Args[1] != "version" {
-		fmt.Fprintln(os.Stderr, "usage: qt version")
+		fmt.Fprintln(os.Stderr, "usage: qt version | qt scan [options] DOMAIN")
 		os.Exit(2)
 	}
 	version := "devel"
