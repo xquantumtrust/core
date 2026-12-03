@@ -1,0 +1,16 @@
+name: Core
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: .go-version
+          cache: false
+      - run: go version && make verify
+      - run: GOWORK=off go test ./...
+      - run: make tls-proof

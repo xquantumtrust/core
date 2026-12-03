@@ -1,0 +1,12 @@
+{
+  "folders": [
+    {
+      "name": "Core",
+      "path": "core"
+    },
+    {
+      "name": "Platform",
+      "path": "platform"
+    }
+  ]
+}
