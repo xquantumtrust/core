@@ -1,0 +1,154 @@
+{
+  "type": "object",
+  "required": [
+    "schemaVersion",
+    "domain",
+    "observedAt",
+    "status",
+    "protocol",
+    "keyExchange",
+    "certificateVerify",
+    "chain",
+    "ruleVersion",
+    "findings",
+    "score"
+  ],
+  "properties": {
+    "schemaVersion": {
+      "type": "string",
+      "pattern": "^1\\.[0-9]+\\.[0-9]+$"
+    },
+    "domain": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 253
+    },
+    "observedAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "unknown_authority",
+        "hostname_mismatch",
+        "expired",
+        "timeout",
+        "connection_error",
+        "verification_error"
+      ]
+    },
+    "protocol": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "keyExchange": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "certificateVerify": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "chain": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "type": "object",
+        "required": [
+          "subject",
+          "issuer",
+          "sha256",
+          "notAfter",
+          "signatureAlgorithm",
+          "publicKeyAlgorithm"
+        ],
+        "properties": {
+          "subject": {
+            "type": "string"
+          },
+          "issuer": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "notAfter": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "signatureAlgorithm": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "publicKeyAlgorithm": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        }
+      }
+    },
+    "ruleVersion": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "field",
+          "value",
+          "classification",
+          "reason"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "field": {
+            "type": "string",
+            "pattern": "^/"
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "classification": {
+            "enum": [
+              "classical",
+              "hybrid",
+              "post-quantum",
+              "unknown"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "score": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 100
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/xquantumtrust/core/schemas/tls-report-v1.json"
+}
