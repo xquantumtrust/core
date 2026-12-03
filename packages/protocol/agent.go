@@ -37,6 +37,7 @@ type AgentMessage struct {
 	Profile          string `json:"profile,omitempty"`
 	IdentityCSR      string `json:"identityCsr,omitempty"`
 	ServiceCSR       string `json:"serviceCsr,omitempty"`
+	Serial           string `json:"serial,omitempty"`
 	CertificateChain string `json:"certificateChain,omitempty"`
 	ExpiresAt        string `json:"expiresAt,omitempty"`
 	ObservedAt       string `json:"observedAt,omitempty"`

@@ -213,6 +213,44 @@
           "type": "boolean"
         }
       }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schemaVersion",
+        "kind",
+        "requestId",
+        "serviceId",
+        "certificateChain",
+        "serial"
+      ],
+      "properties": {
+        "schemaVersion": {
+          "type": "string",
+          "pattern": "^1\\.[0-9]+\\.[0-9]+$"
+        },
+        "kind": {
+          "const": "service-certificate"
+        },
+        "requestId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "serviceId": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "certificateChain": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 65536
+        },
+        "serial": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{1,40}$"
+        }
+      }
     }
   ]
 }
