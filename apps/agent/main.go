@@ -14,6 +14,9 @@ import (
 )
 
 func execute(args []string) error {
+	if len(args) > 0 && args[0] == "run" {
+		return runAgent(args[1:])
+	}
 	if len(args) < 1 || args[0] != "prepare-service" {
 		return fmt.Errorf("usage: qt-agent prepare-service -state DIR -id UUID -name DNS [ -profile ML-DSA-65 ]")
 	}
