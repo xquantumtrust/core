@@ -1,0 +1,6 @@
+{
+  "schemaVersion": "1.0.0",
+  "kind": "enroll",
+  "requestId": "bb589641-575e-45c8-8f23-31dffbfc0796",
+  "identityCsr": "-----BEGIN CERTIFICATE REQUEST-----\nMIGXMEsCAQAwGDEWMBQGA1UEAwwNZXhhbXBsZS1hZ2VudDAqMAUGAytlcAMhAKwQ\n18UGO7Ww6XBG6ugHLQRmtegzUBH3PgjENjoSDSUAoAAwBQYDK2VwA0EAG9Zc/Cm6\ngrzcsJs+TgULVCZpVqX0U/32c6/myepPQ+2uRdD/8RJ6W4HxFj/ReWvYUCBarPcM\nUTH8vt63RAzPCg==\n-----END CERTIFICATE REQUEST-----\n"
+}
