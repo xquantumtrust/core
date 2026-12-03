@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+test "$#" -eq 1 || { echo "usage: package-cli OUTPUT_DIRECTORY" >&2; exit 2; }
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+cd "$root"
+mkdir -p "$1"
+out=$(CDPATH='' cd -- "$1" && pwd)
+for arch in amd64 arm64; do
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -o "$out/qt-linux-$arch" ./apps/cli
+done
+tar -czf "$out/tls-report-v1.tar.gz" -C packages/protocol tls-report-v1.schema.json examples/success.json examples/untrusted.json examples/unknown.json
+cd "$out"
+if command -v sha256sum >/dev/null 2>&1; then
+  sha256sum qt-linux-amd64 qt-linux-arm64 tls-report-v1.tar.gz > SHA256SUMS
+else
+  shasum -a 256 qt-linux-amd64 qt-linux-arm64 tls-report-v1.tar.gz > SHA256SUMS
+fi
