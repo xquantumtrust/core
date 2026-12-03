@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+cd "$root"
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+case "$(docker info --format '{{.Architecture}}')" in
+  aarch64|arm64) arch=arm64 ;;
+  x86_64|amd64) arch=amd64 ;;
+  *) echo "Unsupported Docker architecture" >&2; exit 1 ;;
+esac
+CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c ./packages/crypto-provider -o "$temp/provider-test"
+docker build --quiet -t quantumtrust-tls-proof:3.5 tests/tls-proof >&2
+docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --cap-drop ALL \
+  -e QT_OPENSSL_PQ=/usr/bin/openssl -v "$temp/provider-test:/provider-test:ro" \
+  --entrypoint /provider-test quantumtrust-tls-proof:3.5 -test.v
