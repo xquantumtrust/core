@@ -1,0 +1,18 @@
+{
+  "os": "Linux",
+  "architecture": "aarch64",
+  "client": "OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)",
+  "server": "OpenSSL 3.5.9 29 Sep 2026 (Library: OpenSSL 3.5.9 29 Sep 2026)",
+  "hostname": "service.qt.test",
+  "http": 200,
+  "protocol": "TLSv1.3",
+  "root_signature": "ML-DSA-87",
+  "leaf_signature": "ML-DSA-87",
+  "leaf_key": "ML-DSA-65",
+  "certificate_verify": "mldsa65",
+  "negotiated_group": "X25519MLKEM768",
+  "rejected": {
+    "untrusted_root": "unable to get local issuer certificate",
+    "wrong_hostname": "hostname mismatch"
+  }
+}

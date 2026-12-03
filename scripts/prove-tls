@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+docker build --quiet --tag quantumtrust-tls-proof:3.5 "$root/tests/tls-proof" >&2
+exec docker run --rm --read-only --network none --cap-drop ALL --security-opt no-new-privileges --tmpfs /tmp:rw,noexec,nosuid,nodev,mode=1777 quantumtrust-tls-proof:3.5
