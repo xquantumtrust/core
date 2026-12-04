@@ -46,7 +46,7 @@ func TestLocalMetadataAndMultipleBindings(t *testing.T) {
 	}
 	first := write("sensitive-path-credential", bytes.Join([][]byte{valid, valid, private, expired}, nil))
 	second := write("private-binding", valid)
-	sources := []Source{{"nginx", first, "service-a", "server"}, {"missing", filepath.Join(dir, "secret-unknown"), "service-a", "server"}, {"haproxy", second, "service-b", "server"}}
+	sources := []Source{{"nginx", first, "", "service-a", "server"}, {"missing", filepath.Join(dir, "secret-unknown"), "", "service-a", "server"}, {"haproxy", second, "", "service-b", "server"}}
 	out, err := Discover(t.Context(), sources, now)
 	if err != nil {
 		t.Fatal(err)
@@ -63,7 +63,7 @@ func TestLocalMetadataAndMultipleBindings(t *testing.T) {
 			t.Fatal("sensitive data in inventory")
 		}
 	}
-	if _, err := Discover(t.Context(), append(sources, Source{"bad/unsafe", first, "service", "server"}), now); err == nil {
+	if _, err := Discover(t.Context(), append(sources, Source{"bad/unsafe", first, "", "service", "server"}), now); err == nil {
 		t.Fatal("unsafe reference")
 	}
 }

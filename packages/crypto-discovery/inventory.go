@@ -20,6 +20,7 @@ import (
 type Source struct {
 	Reference string `json:"reference"`
 	Path      string `json:"path"`
+	Root      string `json:"root,omitempty"`
 	Service   string `json:"service"`
 	Usage     string `json:"usage"`
 }
@@ -56,15 +57,27 @@ var reference = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
 
 const maxSourceSize = 2 << 20
 
-func readCertificates(path string) ([]*x509.Certificate, string) {
-	info, err := os.Stat(path)
+func ValidReference(s string) bool { return reference.MatchString(s) }
+
+func readCertificates(source Source) ([]*x509.Certificate, string) {
+	stat, open := os.Stat, os.Open
+	if source.Root != "" {
+		root, err := os.OpenRoot(source.Root)
+		if err != nil {
+			return nil, "unreadable"
+		}
+		defer root.Close()
+		stat, open = root.Stat, root.Open
+	}
+	path := source.Path
+	info, err := stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return nil, "unreadable"
 	}
 	if info.Size() > maxSourceSize {
 		return nil, "too_large"
 	}
-	f, err := os.Open(path)
+	f, err := open(path)
 	if err != nil {
 		return nil, "unreadable"
 	}
@@ -124,7 +137,7 @@ func Discover(ctx context.Context, sources []Source, now time.Time) (Inventory, 
 		if err := ctx.Err(); err != nil {
 			return out, err
 		}
-		certs, code := readCertificates(s.Path)
+		certs, code := readCertificates(s)
 		if code != "" {
 			out.Errors = append(out.Errors, Problem{s.Reference, code})
 		}
