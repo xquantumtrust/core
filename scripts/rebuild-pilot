@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+[ "$#" -eq 2 ] || { echo 'usage: rebuild-pilot TAG OUTPUT' >&2; exit 2; }
+tag=$1
+case "$tag" in v*-pilot.*) ;; *) exit 2;; esac
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+revision=$(git -C "$root" rev-parse --verify "refs/tags/$tag^{commit}")
+epoch=$(git -C "$root" show -s --format=%ct "$revision")
+mkdir -p "$2"
+out=$(CDPATH='' cd -- "$2" && pwd)
+builder=golang:1.27.4-bookworm@sha256:ce59b41415e2524ae99926fe1f37ce48ba8c194dcbd2a56a65436cdcefa2bd34
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+for pass in first second; do
+  mkdir -p "$tmp/$pass/src" "$tmp/$pass/out"
+  git -C "$root" archive "$revision" | tar -xf - -C "$tmp/$pass/src"
+  docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e GOPATH=/tmp/go -e GOCACHE=/tmp/cache \
+    -e SOURCE_DATE_EPOCH="$epoch" -v "$tmp/$pass/src:/src:ro" -v "$tmp/$pass/out:/out" \
+    -w /src "$builder" sh scripts/package-pilot "$tag" /out
+done
+for arch in amd64 arm64; do
+  name="quantumtrust-$tag-linux-$arch.deb"
+  cmp "$tmp/first/out/$name" "$tmp/second/out/$name"
+  cp "$tmp/first/out/$name" "$tmp/first/out/$name.sha256" "$out/"
+done
+echo "Two clean archive builds matched at $revision"
