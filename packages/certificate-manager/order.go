@@ -18,9 +18,10 @@ import (
 )
 
 type orderState struct {
-	Name    string                `json:"name"`
-	Key     []byte                `json:"pkcs8"`
-	Message protocol.AgentMessage `json:"message"`
+	Migration *MigrationTask        `json:"migration,omitempty"`
+	Name      string                `json:"name"`
+	Key       []byte                `json:"pkcs8"`
+	Message   protocol.AgentMessage `json:"message"`
 }
 
 func readState(path string) (orderState, error) {

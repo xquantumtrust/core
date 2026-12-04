@@ -17,7 +17,7 @@ import (
 
 func serviceCommand(command string, args []string) error {
 	f := flag.NewFlagSet(command, flag.ContinueOnError)
-	renewing := command == "renew-service"
+	renewing := command == "renew-service" || command == "apply-plan"
 	once := false
 	interval := time.Minute
 	if renewing {
@@ -77,7 +77,22 @@ func serviceCommand(command string, args []string) error {
 		renewal := certificates.Renewal{Root: *state, ServiceID: *id, Name: *name, Roots: cr, Target: target, Orders: agent, Reporter: agent}
 		for {
 			step, end := context.WithTimeout(parent, 20*time.Second)
-			status, err := renewal.Step(step)
+			var status certificates.RenewalStatus
+			if command == "apply-plan" {
+				renewal.Migration, err = agent.NextMigration(step, *id)
+				if err != nil {
+					end()
+					return err
+				}
+			}
+			if command == "apply-plan" && renewal.Migration == nil {
+				status = certificates.RenewalStatus{ServiceID: *id, State: "idle"}
+			} else {
+				status, err = renewal.Step(step)
+				if err == nil && status.State == "baseline_changed" && renewal.Migration != nil {
+					err = agent.RejectMigrationBaseline(step, *renewal.Migration)
+				}
+			}
 			end()
 			if outErr := json.NewEncoder(os.Stdout).Encode(status); outErr != nil {
 				return outErr

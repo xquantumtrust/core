@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"os"
@@ -41,6 +42,7 @@ type renewalOrder struct {
 	Terminal                          string
 }
 type Renewal struct {
+	Migration             *MigrationTask
 	Root, ServiceID, Name string
 	Roots                 *x509.CertPool
 	Target                Target
@@ -99,6 +101,9 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 	if r.Roots == nil || r.Orders == nil || r.Target == nil || !protocol.ValidID(r.ServiceID) || r.Name == "" {
 		return s, errors.New("incomplete managed renewal")
 	}
+	if r.Migration != nil && (!r.Migration.Valid() || r.Migration.ServiceID != r.ServiceID || r.Migration.Name != r.Name) {
+		return s, errors.New("invalid pilot task binding")
+	}
 	now := r.clock()
 	dir := filepath.Join(r.Root, "services", r.ServiceID)
 	lock := flock.New(filepath.Join(dir, "renewal.lock"))
@@ -129,6 +134,30 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 	if err != nil && !missing {
 		return s, err
 	}
+	if !missing && ((order.Migration != nil) != (r.Migration != nil) || order.Migration != nil && *order.Migration != *r.Migration) {
+		s.State = "another_order_pending"
+		return s, nil
+	}
+	if !missing && order.Migration != nil {
+		var last struct{ ID, State string }
+		e := localstate.Read(filepath.Join(dir, "migration-last.json"), 4096, &last)
+		if e != nil && !errors.Is(e, os.ErrNotExist) {
+			return s, e
+		}
+		if last.ID == order.Migration.ID && last.State == "deployment_failed" && s.ActiveSerial == order.BaseSerial {
+			if e := r.Target.Verify(ctx, r.Name, s.ActiveSerial, r.Roots); e != nil {
+				return s, e
+			}
+			s.State = last.State
+			if e := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, last.State, s.ActiveSerial, "reload_or_health_failed", r.clock()}); e != nil {
+				return s, e
+			}
+			if e := os.Remove(path); e != nil {
+				return s, e
+			}
+			return s, directorySync(dir)
+		}
+	}
 	if !missing && order.TargetSerial != "" && order.TargetSerial == s.ActiveSerial {
 		// An interruption may have left the activation journal after the symlink switch.
 		stateLock := flock.New(filepath.Join(dir, "state.lock"))
@@ -147,18 +176,51 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 		}
 		s.ActiveSerial = leaf.SerialNumber.Text(16)
 		if s.ActiveSerial == order.TargetSerial {
+			if r.Migration != nil {
+				v, ok := r.Target.(profileTarget)
+				if !ok {
+					return s, errors.New("profile-aware recovery required")
+				}
+				if err := v.VerifyProfile(ctx, r.Name, s.ActiveSerial, r.Roots, r.Migration.Group); err != nil {
+					return s, err
+				}
+			}
 			if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "installed", s.ActiveSerial, "verified", r.clock()}); err != nil {
 				return s, err
 			}
+			if r.Migration != nil {
+				if err := localstate.Write(filepath.Join(dir, "migration-last.json"), struct{ ID, State string }{r.Migration.ID, "installed"}); err != nil {
+					return s, err
+				}
+			}
 			if err := os.Remove(path); err != nil {
 				return s, err
+			}
+			if r.Migration != nil {
+				s.State = "installed"
+				return s, directorySync(dir)
 			}
 			missing = true
 		}
 	}
 	if missing || order.BaseSerial != s.ActiveSerial {
 		due := dueTime(leaf, r.ServiceID)
-		if now.Before(due) {
+		if r.Migration != nil {
+			var last struct{ ID, State string }
+			err = localstate.Read(filepath.Join(dir, "migration-last.json"), 4096, &last)
+			if err != nil && !errors.Is(err, os.ErrNotExist) {
+				return s, err
+			}
+			if last.ID == r.Migration.ID {
+				s.State = last.State
+				return s, nil
+			}
+			before := sha256.Sum256(leaf.Raw)
+			if hex.EncodeToString(before[:]) != r.Migration.Fingerprint {
+				s.State = "baseline_changed"
+				return s, nil
+			}
+		} else if now.Before(due) {
 			s.State = "scheduled"
 			s.NextAttempt = due
 			return s, nil
@@ -166,6 +228,10 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 		order, err = newRenewal(ctx, r.ServiceID, r.Name, s.ActiveSerial)
 		if err != nil {
 			return s, err
+		}
+		if r.Migration != nil {
+			order.Migration = r.Migration
+			order.Message.RequestID = r.Migration.ID
 		}
 		if err := localstate.Write(path, order); err != nil {
 			return s, err
@@ -221,8 +287,20 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 				s.ActiveSerial = ""
 				reason = "previous_serial_unverified"
 			}
+			if r.Migration != nil {
+				if err := localstate.Write(filepath.Join(dir, "migration-last.json"), struct{ ID, State string }{r.Migration.ID, "deployment_failed"}); err != nil {
+					return s, err
+				}
+			}
 			if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "deployment_failed", s.ActiveSerial, reason, r.clock()}); err != nil {
 				return s, err
+			}
+			if r.Migration != nil && s.ActiveSerial != "" {
+				s.State = "deployment_failed"
+				if err := os.Remove(path); err != nil {
+					return s, err
+				}
+				return s, directorySync(dir)
 			}
 			return postpone("deployment_failed")
 		}
@@ -232,6 +310,11 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 			return s, err
 		}
 		s.Validity = "valid"
+		if r.Migration != nil {
+			if err := localstate.Write(filepath.Join(dir, "migration-last.json"), struct{ ID, State string }{r.Migration.ID, "installed"}); err != nil {
+				return s, err
+			}
+		}
 		if err := os.Remove(path); err != nil {
 			return s, err
 		}
