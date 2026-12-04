@@ -112,6 +112,18 @@ func checkAuthority(root, issuer *x509.Certificate, now time.Time) error {
 
 // SignManagedService needs only the public root and the online intermediate signing handle.
 func SignManagedService(profile ServiceProfile, root, issuer *x509.Certificate, online crypto.Signer, csr []byte, name string, now time.Time) (*x509.Certificate, Evidence, error) {
+	return signManaged(profile, root, issuer, online, csr, name, now, now, nil)
+}
+
+// SignReservedService uses an immutable serial and issuance time allocated by the order store.
+// A replay signs the same certificate identity and validity period with fresh signing randomness.
+func SignReservedService(profile ServiceProfile, root, issuer *x509.Certificate, online crypto.Signer, csr []byte, name string, reserved time.Time, serial *big.Int, now time.Time) (*x509.Certificate, Evidence, error) {
+	if serial == nil || reserved.After(now) {
+		return nil, Evidence{}, errors.New("invalid order reservation")
+	}
+	return signManaged(profile, root, issuer, online, csr, name, reserved, now, serial)
+}
+func signManaged(profile ServiceProfile, root, issuer *x509.Certificate, online crypto.Signer, csr []byte, name string, issued, now time.Time, serial *big.Int) (*x509.Certificate, Evidence, error) {
 	var empty Evidence
 	if profile.Version != ManagedProfileV1 || !slices.Contains(profile.AllowedNames, name) {
 		return nil, empty, errors.New("service not authorized by this profile")
@@ -122,7 +134,7 @@ func SignManagedService(profile ServiceProfile, root, issuer *x509.Certificate, 
 	if online == nil || !is87(online.Public()) {
 		return nil, empty, errors.New("ML-DSA-87 intermediate signer required")
 	}
-	cert, err := IssueService(csr, name, issuer, online, now, profile.Lifetime)
+	cert, err := issueService(csr, name, issuer, online, issued, profile.Lifetime, serial)
 	if err != nil {
 		return nil, empty, err
 	}

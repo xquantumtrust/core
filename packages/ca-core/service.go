@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
+	"math/big"
 	"net"
 	"strings"
 	"time"
@@ -61,6 +62,10 @@ func ValidateServiceCSR(der []byte, dns string) (*x509.CertificateRequest, error
 
 // IssueService constructs the certificate from the authorized name and verified public key.
 func IssueService(der []byte, dns string, issuer *x509.Certificate, key crypto.Signer, now time.Time, lifetime time.Duration) (*x509.Certificate, error) {
+	return issueService(der, dns, issuer, key, now, lifetime, nil)
+}
+
+func issueService(der []byte, dns string, issuer *x509.Certificate, key crypto.Signer, now time.Time, lifetime time.Duration, serial *big.Int) (*x509.Certificate, error) {
 	csr, err := ValidateServiceCSR(der, dns)
 	if err != nil {
 		return nil, err
@@ -68,9 +73,13 @@ func IssueService(der []byte, dns string, issuer *x509.Certificate, key crypto.S
 	if issuer == nil || key == nil || !issuer.IsCA || issuer.KeyUsage&x509.KeyUsageCertSign == 0 || now.Before(issuer.NotBefore) || !now.Before(issuer.NotAfter) || lifetime <= 0 || lifetime > 30*24*time.Hour {
 		return nil, errors.New("invalid issuer or service lifetime")
 	}
-	serial, err := positiveSerial()
-	if err != nil {
-		return nil, err
+	if serial == nil {
+		serial, err = positiveSerial()
+		if err != nil {
+			return nil, err
+		}
+	} else if serial.Sign() <= 0 || serial.BitLen() > 159 {
+		return nil, errors.New("invalid reserved service serial")
 	}
 	start := now.Add(-time.Minute)
 	if start.Before(issuer.NotBefore) {
