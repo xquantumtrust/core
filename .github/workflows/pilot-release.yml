@@ -21,7 +21,8 @@ jobs:
           cache: false
       - name: Build Linux packages
         run: |
-          sh scripts/package-pilot "$GITHUB_REF_NAME" release
+          sh scripts/rebuild-pilot "$GITHUB_REF_NAME" release
+          for package in release/*.deb; do python3 scripts/pilot-sbom.py "$package"; done
           sh scripts/package-pilot v0.0.0-pilot.0 prior amd64
           go build -trimpath -o "$RUNNER_TEMP/qt-pilot-fixture" ./tests/pilot-package/fixture
       - id: amd
@@ -34,8 +35,14 @@ jobs:
         with:
           subject-path: release/*arm64.deb
           create-storage-record: false
+      - id: sbom
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release/*.spdx.json
+          create-storage-record: false
       - name: Verify signed binaries and reject mismatches
         env:
+          SBOM_BUNDLE: ${{ steps.sbom.outputs.bundle-path }}
           AMD_BUNDLE: ${{ steps.amd.outputs.bundle-path }}
           ARM_BUNDLE: ${{ steps.arm.outputs.bundle-path }}
           GH_TOKEN: ${{ github.token }}
@@ -45,6 +52,11 @@ jobs:
             pkg="release/quantumtrust-$GITHUB_REF_NAME-linux-$arch.deb"
             bundle="$AMD_BUNDLE"; if [ "$arch" = arm64 ]; then bundle="$ARM_BUNDLE"; fi
             cp "$bundle" "$pkg.sigstore.json"
+            cp "$SBOM_BUNDLE" "$pkg.spdx.json.sigstore.json"
+            gh attestation verify "$pkg.spdx.json" --bundle "$SBOM_BUNDLE" --repo xquantumtrust/core --signer-workflow xquantumtrust/core/.github/workflows/pilot-release.yml --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+            cp "$pkg.spdx.json" "$RUNNER_TEMP/changed.spdx.json"
+            printf x >> "$RUNNER_TEMP/changed.spdx.json"
+            if gh attestation verify "$RUNNER_TEMP/changed.spdx.json" --bundle "$SBOM_BUNDLE" --repo xquantumtrust/core; then exit 1; fi
             gh attestation verify "$pkg" --bundle "$bundle" --repo xquantumtrust/core --signer-workflow xquantumtrust/core/.github/workflows/pilot-release.yml --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
             if gh attestation verify "$pkg" --bundle "$bundle" --repo xquantumtrust/core --signer-workflow xquantumtrust/core/.github/workflows/core.yml; then exit 1; fi
             cp "$pkg" "$RUNNER_TEMP/changed.deb"
