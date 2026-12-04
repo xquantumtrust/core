@@ -45,6 +45,7 @@ type Renewal struct {
 	Roots                 *x509.CertPool
 	Target                Target
 	Orders                DurableOrders
+	Reporter              ActivationReporter
 	Now                   func() time.Time
 }
 
@@ -103,6 +104,9 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 		return s, errors.New("service renewal lock unavailable")
 	}
 	defer lock.Unlock()
+	if err := r.receipts(ctx, dir, nil); err != nil {
+		return s, err
+	}
 	leaf, err := activeLeaf(dir)
 	if err != nil {
 		return s, err
@@ -140,6 +144,9 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 		}
 		s.ActiveSerial = leaf.SerialNumber.Text(16)
 		if s.ActiveSerial == order.TargetSerial {
+			if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "installed", s.ActiveSerial, "verified", now}); err != nil {
+				return s, err
+			}
 			if err := os.Remove(path); err != nil {
 				return s, err
 			}
@@ -206,10 +213,21 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 			return s, err
 		}
 		if err := install(ctx, r.Root, receipt, r.Roots, now, r.Target, "renewal-order.json"); err != nil {
+			reason := "reload_or_health_failed"
+			if r.Target.Verify(ctx, r.Name, s.ActiveSerial, r.Roots) != nil {
+				s.ActiveSerial = ""
+				reason = "previous_serial_unverified"
+			}
+			if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "deployment_failed", s.ActiveSerial, reason, now}); err != nil {
+				return s, err
+			}
 			return postpone("deployment_failed")
 		}
 		s.State = "installed"
 		s.ActiveSerial = receipt.Serial
+		if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "installed", s.ActiveSerial, "verified", now}); err != nil {
+			return s, err
+		}
 		s.Validity = "valid"
 		if err := os.Remove(path); err != nil {
 			return s, err
