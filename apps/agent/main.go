@@ -14,6 +14,9 @@ import (
 )
 
 func execute(args []string) error {
+	if len(args) > 0 && args[0] == "discover" {
+		return discover(args[1:], os.Stdout)
+	}
 	if len(args) > 0 && args[0] == "run" {
 		return runAgent(args[1:])
 	}
