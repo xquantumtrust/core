@@ -9,7 +9,6 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"errors"
-	"math/big"
 	"net"
 	"strings"
 	"time"
@@ -69,11 +68,10 @@ func IssueService(der []byte, dns string, issuer *x509.Certificate, key crypto.S
 	if issuer == nil || key == nil || !issuer.IsCA || issuer.KeyUsage&x509.KeyUsageCertSign == 0 || now.Before(issuer.NotBefore) || !now.Before(issuer.NotAfter) || lifetime <= 0 || lifetime > 30*24*time.Hour {
 		return nil, errors.New("invalid issuer or service lifetime")
 	}
-	serial, err := rand.Int(rand.Reader, new(big.Int).Sub(new(big.Int).Lsh(big.NewInt(1), 127), big.NewInt(1)))
+	serial, err := positiveSerial()
 	if err != nil {
 		return nil, err
 	}
-	serial.Add(serial, big.NewInt(1))
 	start := now.Add(-time.Minute)
 	if start.Before(issuer.NotBefore) {
 		start = issuer.NotBefore
