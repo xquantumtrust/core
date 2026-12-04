@@ -10,11 +10,20 @@ import (
 	provider "github.com/xquantumtrust/core/packages/crypto-provider"
 	"github.com/xquantumtrust/core/packages/sdk"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 )
 
-func issueService(args []string) error {
-	f := flag.NewFlagSet("issue-service", flag.ContinueOnError)
+func serviceCommand(command string, args []string) error {
+	f := flag.NewFlagSet(command, flag.ContinueOnError)
+	renewing := command == "renew-service"
+	once := false
+	interval := time.Minute
+	if renewing {
+		f.BoolVar(&once, "once", false, "advance one durable renewal step")
+		f.DurationVar(&interval, "interval", time.Minute, "maximum polling interval")
+	}
 	server := f.String("server", "", "registered HTTPS origin")
 	state := f.String("state", "", "private state directory")
 	trust := f.String("server-ca", "", "server root bundle")
@@ -34,6 +43,9 @@ func issueService(args []string) error {
 		return fmt.Errorf("unexpected argument")
 	}
 	managed := target != (integrations.ReloadTarget{})
+	if renewing && (!managed || interval <= 0) {
+		return fmt.Errorf("renewal requires a local reload target and positive interval")
+	}
 	if managed {
 		target.TrustFile = *service
 		if err := target.Validate(); err != nil {
@@ -52,13 +64,44 @@ func issueService(args []string) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	parent, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	agent, err := sdk.OpenAgent(ctx, sdk.AgentConfig{Server: *server, StateDir: *state, ServerRoots: sr, IdentityRoots: ir}, nil)
 	if err != nil {
 		return err
 	}
 	defer agent.Close()
+	if renewing {
+		renewal := certificates.Renewal{Root: *state, ServiceID: *id, Name: *name, Roots: cr, Target: target, Orders: agent}
+		for {
+			step, end := context.WithTimeout(parent, 20*time.Second)
+			status, err := renewal.Step(step)
+			end()
+			if outErr := json.NewEncoder(os.Stdout).Encode(status); outErr != nil {
+				return outErr
+			}
+			if err != nil {
+				return err
+			}
+			if once {
+				if status.Validity == "expired" {
+					return fmt.Errorf("service certificate has expired")
+				}
+				return nil
+			}
+			delay := interval
+			if until := time.Until(status.NextAttempt); until > 0 && until < delay {
+				delay = until
+			}
+			select {
+			case <-parent.Done():
+				return nil
+			case <-time.After(delay):
+			}
+		}
+	}
 	m, err := certificates.PrepareService(ctx, *state, *id, *name, provider.MLDSA65, provider.Go{})
 	if err != nil {
 		return err

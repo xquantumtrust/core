@@ -1,0 +1,5 @@
+# Service certificate renewal
+
+Run `qt-agent renew-service` with the same server, state directory, service ID, DNS name, trust bundles and local reload options used for verified installation. After the first installation the agent schedules renewal in the last third of the observed lifetime. Each service and serial has a stable offset within that window. The command polls its local state until stopped. Use `-once` from a service timer to advance one step.
+
+Before contacting the control plane, the agent saves the new ML-DSA service key, CSR and request identity in its private directory under the service lock. A failed connection can be retried with the same request ID. The agent polls the durable approved order over mTLS, validates its receipt and proves the expected service serial after reload. Retried I/O and failed deployments back off from two seconds to five minutes. JSON status records expose the request, order, active serial, validity and next attempt. An expired certificate remains visible through an outage. A terminal failed or canceled order requires operator review.
