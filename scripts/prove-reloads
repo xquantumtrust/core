@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+cd "$root"
+temp=$(mktemp -d)
+trap 'rm -rf "$temp"' EXIT
+case "$(docker info --format '{{.Architecture}}')" in
+ aarch64|arm64) arch=arm64 ;;
+ x86_64|amd64) arch=amd64 ;;
+ *) exit 1 ;;
+esac
+docker build --quiet -t quantumtrust-reload-test tests/reload >/dev/null
+CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go test -c ./packages/certificate-manager -o "$temp/check"
+for profile in nginx apache; do
+ docker run --rm --network none --read-only --tmpfs /tmp:rw,mode=1777 --cap-drop ALL --user 65534:65534 \
+  -e QT_RELOAD_PROFILE="$profile" -e QT_RELOAD_FIXTURES=/configs -v "$temp/check:/check:ro" \
+  -v "$root/tests/reload:/configs:ro" quantumtrust-reload-test /check -test.run '^TestLiveReload$' -test.v
+done
+QT_RELOAD_PROFILE=docker QT_RELOAD_FIXTURES="$root/tests/reload" go test -count=1 -v -run '^TestLiveReload$' ./packages/certificate-manager
