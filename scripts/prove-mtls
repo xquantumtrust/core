@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+docker build --quiet -t quantumtrust-mtls-proof "$root/tests/mtls" >&2
+docker run --rm --network none --read-only --tmpfs /tmp:rw,mode=1777 --cap-drop ALL quantumtrust-mtls-proof
