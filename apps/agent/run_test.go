@@ -19,10 +19,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	discovery "github.com/xquantumtrust/core/packages/crypto-discovery"
 	"github.com/xquantumtrust/core/packages/protocol"
 	"github.com/xquantumtrust/core/packages/sdk"
 )
@@ -54,10 +56,37 @@ func TestAgentCLIAndRecovery(t *testing.T) {
 	acceptedSerial.Store(2)
 	var reject, interrupt atomic.Bool
 	observed := make(chan string, 12)
+	var inventoryMu sync.Mutex
+	inventories := map[string]int{}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, err := io.ReadAll(io.LimitReader(r.Body, 100<<10))
 		if err != nil {
 			t.Error(err)
+			return
+		}
+		if r.URL.Path == "/v1/agents/inventory" {
+			if len(r.TLS.VerifiedChains) == 0 || r.Header.Get("Authorization") != "" {
+				w.WriteHeader(401)
+				return
+			}
+			var report discovery.Inventory
+			if json.Unmarshal(body, &report) != nil || !protocol.ValidID(report.ReportID) || bytes.Contains(body, []byte("PRIVATE KEY")) {
+				w.WriteHeader(400)
+				return
+			}
+			inventoryMu.Lock()
+			defer inventoryMu.Unlock()
+			inventories[report.ReportID]++
+			if len(inventories) == 1 && inventories[report.ReportID] == 1 {
+				w.WriteHeader(503)
+				return
+			}
+			outcome := "accepted"
+			if inventories[report.ReportID] > 1 {
+				outcome = "duplicate"
+			}
+			w.WriteHeader(201)
+			json.NewEncoder(w).Encode(map[string]string{"reportId": report.ReportID, "outcome": outcome})
 			return
 		}
 		msg, err := protocol.DecodeAgentMessage(body)
@@ -208,6 +237,32 @@ func TestAgentCLIAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer client.Close()
+	collect := func(ctx context.Context, at time.Time) (discovery.Inventory, error) {
+		return discovery.Discover(ctx, []discovery.Source{{Reference: "own-cert", Service: "registered", Usage: "server", Path: tlsFile}}, at)
+	}
+	cycle, err := client.SyncInventory(t.Context(), 2, collect)
+	if err != nil || cycle.State != "queued" {
+		t.Fatal("offline sample lost", cycle, err)
+	}
+	restarted, err := sdk.OpenAgent(t.Context(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cycle, err = restarted.SyncInventory(t.Context(), 2, collect)
+	restarted.Close()
+	if err != nil || cycle.Delivered != 2 || cycle.Queued != 0 {
+		t.Fatal("mTLS replay failed", cycle, err)
+	}
+	inventoryMu.Lock()
+	unique := len(inventories)
+	deliveries := 0
+	for _, n := range inventories {
+		deliveries += n
+	}
+	inventoryMu.Unlock()
+	if unique != 2 || deliveries != 3 {
+		t.Fatal("expected one repeated acknowledgement and two logical samples")
+	}
 	interrupt.Store(true)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

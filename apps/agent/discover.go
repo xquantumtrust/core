@@ -21,14 +21,22 @@ func discover(args []string, w io.Writer) error {
 	if *path == "" || flags.NArg() != 0 {
 		return errors.New("supply a source configuration")
 	}
-	f, err := os.Open(*path)
+	report, err := sampleSources(context.Background(), *path, time.Now())
 	if err != nil {
-		return errors.New("cannot read source configuration")
+		return err
+	}
+	return json.NewEncoder(w).Encode(report)
+}
+func sampleSources(ctx context.Context, path string, now time.Time) (discovery.Inventory, error) {
+	var empty discovery.Inventory
+	f, err := os.Open(path)
+	if err != nil {
+		return empty, errors.New("cannot read source configuration")
 	}
 	defer f.Close()
 	info, err := f.Stat()
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 1<<20 {
-		return errors.New("invalid source configuration")
+		return empty, errors.New("invalid source configuration")
 	}
 	dec := json.NewDecoder(io.LimitReader(f, 1<<20))
 	dec.DisallowUnknownFields()
@@ -37,19 +45,19 @@ func discover(args []string, w io.Writer) error {
 		Adapters []integrations.Adapter `json:"adapters,omitempty"`
 	}
 	if err := dec.Decode(&cfg); err != nil {
-		return errors.New("invalid source configuration")
+		return empty, errors.New("invalid source configuration")
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return errors.New("trailing source configuration")
+		return empty, errors.New("trailing source configuration")
 	}
 	extra, problems, err := integrations.Sources(cfg.Adapters)
 	if err != nil {
-		return err
+		return empty, err
 	}
-	report, err := discovery.Discover(context.Background(), append(cfg.Sources, extra...), time.Now())
+	report, err := discovery.Discover(ctx, append(cfg.Sources, extra...), now)
 	if err != nil {
-		return err
+		return empty, err
 	}
 	report.Errors = append(report.Errors, problems...)
-	return json.NewEncoder(w).Encode(report)
+	return report, nil
 }
