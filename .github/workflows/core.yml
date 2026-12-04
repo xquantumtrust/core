@@ -15,4 +15,5 @@ jobs:
       - run: GOWORK=off go test ./...
       - run: make tls-proof
       - run: ./scripts/prove-providers
+      - run: sh scripts/prove-mtls
       - run: sh scripts/prove-reloads
