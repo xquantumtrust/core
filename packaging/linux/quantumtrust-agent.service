@@ -1,0 +1,26 @@
+[Unit]
+Description=QuantumTrust authenticated agent
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/quantumtrust/agent.env
+ConditionPathExists=/etc/quantumtrust/server.pem
+ConditionPathExists=/etc/quantumtrust/agent-issuer.pem
+
+[Service]
+User=quantumtrust-agent
+Group=quantumtrust-agent
+EnvironmentFile=/etc/quantumtrust/agent.env
+ExecStart=/usr/bin/qt-agent run --server ${QT_SERVER} --state /var/lib/quantumtrust --server-ca /etc/quantumtrust/server.pem --identity-ca /etc/quantumtrust/agent-issuer.pem --token-file /run/quantumtrust/enrollment
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+StateDirectory=quantumtrust
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/quantumtrust
+
+[Install]
+WantedBy=multi-user.target

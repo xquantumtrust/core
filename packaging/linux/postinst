@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+getent group quantumtrust-agent >/dev/null || groupadd --system quantumtrust-agent
+getent passwd quantumtrust-agent >/dev/null || useradd --system --gid quantumtrust-agent --home-dir /var/lib/quantumtrust --no-create-home --shell /usr/sbin/nologin quantumtrust-agent
+install -d -o quantumtrust-agent -g quantumtrust-agent -m 0700 /var/lib/quantumtrust
+install -d -o root -g quantumtrust-agent -m 0750 /etc/quantumtrust
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload
+  if systemctl is-active --quiet quantumtrust-agent; then systemctl try-restart quantumtrust-agent; fi
+fi
