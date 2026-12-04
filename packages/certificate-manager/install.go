@@ -120,6 +120,18 @@ func install(ctx context.Context, root string, result protocol.AgentMessage, roo
 	generation := "cert-" + hex.EncodeToString(digest[:])
 	path := filepath.Join(dir, generation)
 	files := map[string][]byte{"chain.pem": chain, "service.key": key}
+	group, err := generationProfile(dir, s.Migration)
+	if err != nil {
+		return err
+	}
+	if group != "" {
+		verifier, ok := target.(profileTarget)
+		if !ok {
+			return errors.New("profile-aware service health check required")
+		}
+		files["qt-profile.conf"] = policyBytes(group)
+		target = stagedTarget{target, verifier, group, result.Serial}
+	}
 	if _, err = os.Lstat(path); errors.Is(err, os.ErrNotExist) {
 		staging, err := os.MkdirTemp(dir, ".certificate-")
 		if err != nil {
