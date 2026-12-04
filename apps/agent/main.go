@@ -14,6 +14,9 @@ import (
 )
 
 func execute(args []string) error {
+	if len(args) > 0 && args[0] == "report-inventory" {
+		return reportInventory(args[1:])
+	}
 	if len(args) > 0 && args[0] == "issue-service" {
 		return issueService(args[1:])
 	}
