@@ -3,10 +3,8 @@ package tlsscanner
 
 import (
 	"context"
-	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net"
@@ -16,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	discovery "github.com/xquantumtrust/core/packages/crypto-discovery"
 	policy "github.com/xquantumtrust/core/packages/policy-engine"
 	"github.com/xquantumtrust/core/packages/protocol"
 )
@@ -101,23 +100,6 @@ func PublicAddress(a netip.Addr) bool {
 	return true
 }
 
-func chain(certs []*x509.Certificate) []protocol.Certificate {
-	out := make([]protocol.Certificate, 0, len(certs))
-	for _, c := range certs {
-		sum := sha256.Sum256(c.Raw)
-		key := c.PublicKeyAlgorithm.String()
-		if c.PublicKeyAlgorithm == x509.UnknownPublicKeyAlgorithm {
-			key = protocol.Unknown
-		}
-		sig := c.SignatureAlgorithm.String()
-		if c.SignatureAlgorithm == x509.UnknownSignatureAlgorithm {
-			sig = protocol.Unknown
-		}
-		out = append(out, protocol.Certificate{Subject: c.Subject.String(), Issuer: c.Issuer.String(), SHA256: hex.EncodeToString(sum[:]), NotAfter: c.NotAfter.UTC(), SignatureAlgorithm: sig, PublicKeyAlgorithm: key})
-	}
-	return out
-}
-
 func failure(err error) string {
 	var hostname x509.HostnameError
 	var trust x509.UnknownAuthorityError
@@ -194,7 +176,7 @@ func (s *Scanner) Scan(ctx context.Context, input string) (report protocol.Repor
 	if err = conn.HandshakeContext(ctx); err != nil {
 		var verify *tls.CertificateVerificationError
 		if errors.As(err, &verify) {
-			r.Chain = chain(verify.UnverifiedCertificates)
+			r.Chain = discovery.CertificateChain(verify.UnverifiedCertificates)
 		}
 		r.Status = failure(err)
 		return r, nil
@@ -202,7 +184,7 @@ func (s *Scanner) Scan(ctx context.Context, input string) (report protocol.Repor
 	state := conn.ConnectionState()
 	r.Status = "ok"
 	r.Protocol = tls.VersionName(state.Version)
-	r.Chain = chain(state.PeerCertificates)
+	r.Chain = discovery.CertificateChain(state.PeerCertificates)
 	if state.CurveID != 0 {
 		r.KeyExchange = state.CurveID.String()
 	}

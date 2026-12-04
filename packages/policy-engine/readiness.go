@@ -26,8 +26,9 @@ func Evaluate(r *protocol.Report) {
 		known = known && class != "unknown"
 	}
 	score := 0
+	weights := discovery.ReadinessWeights()
 	if allPQ {
-		score += 40
+		score += weights.Chain
 	}
 	if len(r.Chain) > 0 {
 		value := r.Chain[0].PublicKeyAlgorithm
@@ -35,14 +36,14 @@ func Evaluate(r *protocol.Report) {
 		add("x509.leaf-key", "/chain/0/publicKeyAlgorithm", value, class, "Public key of the service certificate.")
 		known = known && class != "unknown"
 		if class == "post-quantum" {
-			score += 25
+			score += weights.Key
 		}
 	}
 	add("tls.certificate-verify", "/certificateVerify", r.CertificateVerify, discovery.Signature(r.CertificateVerify), "Peer signature observed in the TLS handshake, when the client exposes it.")
 	kex := discovery.Exchange(r.KeyExchange)
 	add("tls.key-exchange", "/keyExchange", r.KeyExchange, kex, "Key exchange group negotiated by this connection.")
 	if kex == "hybrid" || kex == "post-quantum" {
-		score += 35
+		score += weights.Exchange
 	}
 	if known && kex != "unknown" {
 		r.Score = &score
