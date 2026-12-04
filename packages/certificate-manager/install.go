@@ -79,7 +79,7 @@ func directorySync(path string) error {
 
 // InstallIssued checks the receipt against the durable order and publishes both files together.
 func InstallIssued(ctx context.Context, root string, result protocol.AgentMessage, roots *x509.CertPool, now time.Time) error {
-	return install(ctx, root, result, roots, now, nil)
+	return install(ctx, root, result, roots, now, nil, "pending.json")
 }
 
 // ActivateIssued verifies the live peer after reload and restores the previous generation on failure.
@@ -87,10 +87,10 @@ func ActivateIssued(ctx context.Context, root string, result protocol.AgentMessa
 	if target == nil {
 		return errors.New("service reload target required")
 	}
-	return install(ctx, root, result, roots, now, target)
+	return install(ctx, root, result, roots, now, target, "pending.json")
 }
 
-func install(ctx context.Context, root string, result protocol.AgentMessage, roots *x509.CertPool, now time.Time, target Target) error {
+func install(ctx context.Context, root string, result protocol.AgentMessage, roots *x509.CertPool, now time.Time, target Target, stateFile string) error {
 	if result.Kind != "service-certificate" || !protocol.ValidID(result.ServiceID) || !protocol.ValidID(result.RequestID) {
 		return errors.New("invalid service receipt")
 	}
@@ -104,7 +104,7 @@ func install(ctx context.Context, root string, result protocol.AgentMessage, roo
 	if err := recoverActivation(ctx, dir, roots, target); err != nil {
 		return err
 	}
-	s, err := readState(filepath.Join(dir, "pending.json"))
+	s, err := readState(filepath.Join(dir, stateFile))
 	if err != nil {
 		return err
 	}
