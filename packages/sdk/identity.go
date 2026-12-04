@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gofrs/flock"
@@ -41,9 +42,12 @@ type identityState struct {
 	Identity  protocol.AgentMessage
 }
 type AgentClient struct {
-	config AgentConfig
-	state  identityState
-	http   *http.Client
+	mu      sync.Mutex
+	id      string
+	renewAt time.Time
+	config  AgentConfig
+	state   identityState
+	http    *http.Client
 }
 
 func agentHTTP(roots *x509.CertPool, certs []tls.Certificate) *http.Client {
@@ -206,13 +210,20 @@ func OpenAgent(ctx context.Context, cfg AgentConfig, token func() (string, error
 		}
 	}
 	c.http = agentHTTP(cfg.ServerRoots, []tls.Certificate{cert})
+	c.id = c.state.Identity.AgentID
+	c.renewAt = renewalTime(cert.Leaf)
 	return c, nil
 }
-func (c *AgentClient) Close()     { c.http.CloseIdleConnections() }
-func (c *AgentClient) ID() string { return c.state.Identity.AgentID }
+func (c *AgentClient) Close()     { c.mu.Lock(); defer c.mu.Unlock(); c.http.CloseIdleConnections() }
+func (c *AgentClient) ID() string { return c.id }
 
 // Order submits a service CSR over the enrolled mTLS connection.
 func (c *AgentClient) Order(ctx context.Context, request protocol.AgentMessage) (protocol.AgentMessage, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.refresh(ctx); err != nil {
+		return protocol.AgentMessage{}, err
+	}
 	if request.Kind != "service-csr" {
 		return protocol.AgentMessage{}, errors.New("service CSR required")
 	}
@@ -223,6 +234,11 @@ func (c *AgentClient) Order(ctx context.Context, request protocol.AgentMessage) 
 	return result, err
 }
 func (c *AgentClient) Heartbeat(ctx context.Context, requestID, version string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.refresh(ctx); err != nil {
+		return err
+	}
 	end, err := time.Parse(time.RFC3339, c.state.Identity.ExpiresAt)
 	if err != nil || !c.config.Now().Before(end) {
 		return ErrExpired

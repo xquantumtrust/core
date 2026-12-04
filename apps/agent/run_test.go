@@ -48,6 +48,10 @@ func TestAgentCLIAndRecovery(t *testing.T) {
 	uri, _ := url.Parse("spiffe://quantumtrust/tenants/" + tenant + "/agents/" + agent)
 	token := protocol.NewRequestID()
 	var enroll, beats atomic.Int32
+	var renewed atomic.Int32
+	var renewalReply protocol.AgentMessage
+	var acceptedSerial atomic.Int64
+	acceptedSerial.Store(2)
 	var reject, interrupt atomic.Bool
 	observed := make(chan string, 12)
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -64,8 +68,22 @@ func TestAgentCLIAndRecovery(t *testing.T) {
 		}
 		out := protocol.AgentMessage{SchemaVersion: "1.0.0", RequestID: msg.RequestID}
 		switch r.URL.Path {
-		case "/v1/agents/enroll":
-			if enroll.Add(1) != 1 || r.Header.Get("Authorization") != "Bearer "+token {
+		case "/v1/agents/enroll", "/v1/agents/renew":
+			rotating := r.URL.Path == "/v1/agents/renew"
+			if rotating {
+				if len(r.TLS.VerifiedChains) == 0 || r.TLS.PeerCertificates[0].SerialNumber.Int64() != 2 || msg.Kind != "renew-identity" {
+					w.WriteHeader(401)
+					return
+				}
+				if renewed.Load() != 0 {
+					if msg.RequestID != renewalReply.RequestID {
+						w.WriteHeader(409)
+						return
+					}
+					json.NewEncoder(w).Encode(renewalReply)
+					return
+				}
+			} else if enroll.Add(1) != 1 || r.Header.Get("Authorization") != "Bearer "+token {
 				w.WriteHeader(401)
 				return
 			}
@@ -80,6 +98,10 @@ func TestAgentCLIAndRecovery(t *testing.T) {
 				return
 			}
 			leaf := &x509.Certificate{SerialNumber: big.NewInt(2), Subject: pkix.Name{CommonName: agent}, URIs: []*url.URL{uri}, NotBefore: now.Add(-time.Minute), NotAfter: now.Add(30 * time.Minute), KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth}}
+			if rotating {
+				leaf.SerialNumber = big.NewInt(3)
+				leaf.NotAfter = now.Add(58 * time.Minute)
+			}
 			der, err := x509.CreateCertificate(rand.Reader, leaf, root, csr.PublicKey, private)
 			if err != nil {
 				t.Error(err)
@@ -90,8 +112,15 @@ func TestAgentCLIAndRecovery(t *testing.T) {
 			out.TenantID = tenant
 			out.ExpiresAt = leaf.NotAfter.Format(time.RFC3339)
 			out.CertificateChain = string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+			if rotating {
+				renewalReply = out
+				renewed.Add(1)
+				acceptedSerial.Store(3)
+				w.WriteHeader(503)
+				return
+			}
 		case "/v1/agents/heartbeat":
-			if len(r.TLS.VerifiedChains) == 0 || r.TLS.PeerCertificates[0].URIs[0].String() != uri.String() || r.Header.Get("Authorization") != "" || msg.AgentID != agent || reject.Load() {
+			if len(r.TLS.VerifiedChains) == 0 || r.TLS.PeerCertificates[0].SerialNumber.Int64() != acceptedSerial.Load() || r.TLS.PeerCertificates[0].URIs[0].String() != uri.String() || r.Header.Get("Authorization") != "" || msg.AgentID != agent || reject.Load() {
 				w.WriteHeader(401)
 				return
 			}
@@ -209,5 +238,29 @@ func TestAgentCLIAndRecovery(t *testing.T) {
 	cfg.Now = func() time.Time { return now.Add(31 * time.Minute) }
 	if _, err := sdk.OpenAgent(t.Context(), cfg, nil); !errors.Is(err, sdk.ErrExpired) {
 		t.Fatal("expiry was not reported", err)
+	}
+	reject.Store(false)
+	cfg.Now = func() time.Time { return now.Add(22 * time.Minute) }
+	rotating, err := sdk.OpenAgent(t.Context(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rotating.Heartbeat(t.Context(), protocol.NewRequestID(), "renew"); !errors.Is(err, sdk.ErrUnavailable) {
+		t.Fatal("missing simulated response loss", err)
+	}
+	rotating.Close()
+	resumed, err := sdk.OpenAgent(t.Context(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resumed.Close()
+	if err := resumed.Heartbeat(t.Context(), protocol.NewRequestID(), "renew"); err != nil {
+		t.Fatal(err)
+	}
+	if renewed.Load() != 1 || enroll.Load() != 1 {
+		t.Fatal("duplicate identity rotation")
+	}
+	if _, err := os.Stat(filepath.Join(cfg.StateDir, "identity", "renewal.json")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("pending renewal left behind")
 	}
 }
