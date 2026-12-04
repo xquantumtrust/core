@@ -55,6 +55,12 @@ func dueTime(leaf *x509.Certificate, id string) time.Time {
 	jitter := time.Duration(binary.BigEndian.Uint32(digest[:4])%10000) * (window / 3 / 10000)
 	return leaf.NotAfter.Add(-window + jitter)
 }
+func (r Renewal) clock() time.Time {
+	if r.Now != nil {
+		return r.Now().UTC()
+	}
+	return time.Now().UTC()
+}
 func activeLeaf(dir string) (*x509.Certificate, error) {
 	g, err := currentGeneration(dir)
 	if err != nil {
@@ -93,10 +99,7 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 	if r.Roots == nil || r.Orders == nil || r.Target == nil || !protocol.ValidID(r.ServiceID) || r.Name == "" {
 		return s, errors.New("incomplete managed renewal")
 	}
-	now := time.Now().UTC()
-	if r.Now != nil {
-		now = r.Now().UTC()
-	}
+	now := r.clock()
 	dir := filepath.Join(r.Root, "services", r.ServiceID)
 	lock := flock.New(filepath.Join(dir, "renewal.lock"))
 	ok, err := lock.TryLockContext(ctx, 20*time.Millisecond)
@@ -144,7 +147,7 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 		}
 		s.ActiveSerial = leaf.SerialNumber.Text(16)
 		if s.ActiveSerial == order.TargetSerial {
-			if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "installed", s.ActiveSerial, "verified", now}); err != nil {
+			if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "installed", s.ActiveSerial, "verified", r.clock()}); err != nil {
 				return s, err
 			}
 			if err := os.Remove(path); err != nil {
@@ -218,14 +221,14 @@ func (r Renewal) Step(ctx context.Context) (RenewalStatus, error) {
 				s.ActiveSerial = ""
 				reason = "previous_serial_unverified"
 			}
-			if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "deployment_failed", s.ActiveSerial, reason, now}); err != nil {
+			if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "deployment_failed", s.ActiveSerial, reason, r.clock()}); err != nil {
 				return s, err
 			}
 			return postpone("deployment_failed")
 		}
 		s.State = "installed"
 		s.ActiveSerial = receipt.Serial
-		if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "installed", s.ActiveSerial, "verified", now}); err != nil {
+		if err := r.receipts(ctx, dir, &ActivationEvent{order.OrderID, order.Message.RequestID, "installed", s.ActiveSerial, "verified", r.clock()}); err != nil {
 			return s, err
 		}
 		s.Validity = "valid"
