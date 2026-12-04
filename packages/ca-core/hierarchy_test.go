@@ -7,6 +7,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/asn1"
 	"encoding/pem"
+	"math/big"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -52,6 +53,15 @@ func TestManagedOfflineHierarchy(t *testing.T) {
 	leaf, evidence, err := SignManagedService(profile, root, intermediate, online, leafCSR, name, now)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, retry := range []time.Time{now, now.Add(time.Minute)} {
+		result, _, err := SignReservedService(profile, root, intermediate, online, leafCSR, name, now, big.NewInt(5331), retry)
+		if err != nil || result.SerialNumber.Int64() != 5331 || !result.NotAfter.Equal(leaf.NotAfter) {
+			t.Fatal("reservation changed on retry", err)
+		}
+	}
+	if _, _, err := SignReservedService(profile, root, intermediate, online, leafCSR, name, now, big.NewInt(0), now); err == nil {
+		t.Fatal("invalid reservation accepted")
 	}
 	other, _, err := SignManagedService(profile, root, intermediate, online, leafCSR, name, now)
 	if err != nil {
