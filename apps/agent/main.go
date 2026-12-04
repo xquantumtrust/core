@@ -13,7 +13,13 @@ import (
 	provider "github.com/xquantumtrust/core/packages/crypto-provider"
 )
 
+var releaseVersion = "devel"
+
 func execute(args []string) error {
+	if len(args) == 1 && args[0] == "version" {
+		fmt.Println(releaseVersion)
+		return nil
+	}
 	if len(args) > 0 && args[0] == "report-inventory" {
 		return reportInventory(args[1:])
 	}

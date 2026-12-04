@@ -1,0 +1,59 @@
+name: Signed Linux pilot
+on:
+  push:
+    tags: ['v*-pilot.*']
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff
+        with:
+          go-version-file: .go-version
+          cache: false
+      - name: Build Linux packages
+        run: |
+          sh scripts/package-pilot "$GITHUB_REF_NAME" release
+          sh scripts/package-pilot v0.0.0-pilot.0 prior amd64
+          go build -trimpath -o "$RUNNER_TEMP/qt-pilot-fixture" ./tests/pilot-package/fixture
+      - id: amd
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release/*amd64.deb
+          create-storage-record: false
+      - id: arm
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: release/*arm64.deb
+          create-storage-record: false
+      - name: Verify signed binaries and reject mismatches
+        env:
+          AMD_BUNDLE: ${{ steps.amd.outputs.bundle-path }}
+          ARM_BUNDLE: ${{ steps.arm.outputs.bundle-path }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          for arch in amd64 arm64; do
+            pkg="release/quantumtrust-$GITHUB_REF_NAME-linux-$arch.deb"
+            bundle="$AMD_BUNDLE"; if [ "$arch" = arm64 ]; then bundle="$ARM_BUNDLE"; fi
+            cp "$bundle" "$pkg.sigstore.json"
+            gh attestation verify "$pkg" --bundle "$bundle" --repo xquantumtrust/core --signer-workflow xquantumtrust/core/.github/workflows/pilot-release.yml --source-ref "$GITHUB_REF" --source-digest "$GITHUB_SHA" --deny-self-hosted-runners
+            if gh attestation verify "$pkg" --bundle "$bundle" --repo xquantumtrust/core --signer-workflow xquantumtrust/core/.github/workflows/core.yml; then exit 1; fi
+            cp "$pkg" "$RUNNER_TEMP/changed.deb"
+            printf x >> "$RUNNER_TEMP/changed.deb"
+            if gh attestation verify "$RUNNER_TEMP/changed.deb" --bundle "$bundle" --repo xquantumtrust/core; then exit 1; fi
+          done
+      - name: Exercise service, upgrade and rollback on a clean Linux runner
+        run: sudo env QT_ISOLATED_PACKAGE_TEST=1 sh scripts/prove-pilot-package prior/*.deb release/*amd64.deb "$RUNNER_TEMP/qt-pilot-fixture"
+      - name: Publish pilot assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --verify-tag --prerelease --title "$GITHUB_REF_NAME" --notes "Linux agent and CLI pilot packages for amd64 and arm64. Each package includes a SHA-256 checksum and a Sigstore provenance bundle from the QuantumTrust Core release workflow."

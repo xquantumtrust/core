@@ -9,6 +9,8 @@ import (
 	tlsscanner "github.com/xquantumtrust/core/apps/tls-scanner"
 )
 
+var releaseVersion string
+
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "evaluate-profile" {
 		if err := evaluateProfile(os.Stdin, os.Stdout); err != nil {
@@ -34,6 +36,9 @@ func main() {
 	version := "devel"
 	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
 		version = info.Main.Version
+	}
+	if releaseVersion != "" {
+		version = releaseVersion
 	}
 	fmt.Println(version)
 }

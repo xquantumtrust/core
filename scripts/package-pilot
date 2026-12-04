@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+[ "$#" -ge 2 ] && [ "$#" -le 3 ] || { echo 'usage: package-pilot TAG DIRECTORY [ARCH]' >&2; exit 2; }
+tag=$1
+printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-pilot\.[0-9]+$'
+root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
+mkdir -p "$2"
+out=$(CDPATH='' cd -- "$2" && pwd)
+architectures=${3:-'amd64 arm64'}
+version=$(printf '%s' "$tag" | sed 's/^v//;s/-pilot\./~pilot./')
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+cd "$root"
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git show -s --format=%ct HEAD)}
+for arch in $architectures; do
+  case "$arch" in amd64|arm64) ;; *) exit 2 ;; esac
+  tree="$scratch/$arch"
+  mkdir -p "$tree/DEBIAN" "$tree/usr/bin" "$tree/usr/lib/systemd/system"
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -buildvcs=false -trimpath -ldflags="-buildid= -X main.releaseVersion=$tag" -o "$tree/usr/bin/qt" ./apps/cli
+  CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -buildvcs=false -trimpath -ldflags="-buildid= -X main.releaseVersion=$tag" -o "$tree/usr/bin/qt-agent" ./apps/agent
+  install -m 0755 packaging/linux/postinst "$tree/DEBIAN/postinst"
+  install -m 0644 packaging/linux/quantumtrust-agent.service "$tree/usr/lib/systemd/system/quantumtrust-agent.service"
+  cat > "$tree/DEBIAN/control" <<EOF
+Package: quantumtrust
+Version: $version
+Section: admin
+Priority: optional
+Architecture: $arch
+Depends: passwd
+Maintainer: QuantumTrust Core <xquantumtrust@users.noreply.github.com>
+Description: QuantumTrust TLS CLI and managed Linux agent
+EOF
+  find "$tree" -exec touch -h -d "@$SOURCE_DATE_EPOCH" '{}' +
+  file="$out/quantumtrust-${tag}-linux-${arch}.deb"
+  dpkg-deb --threads-max=1 --root-owner-group -Zxz -z3 --build "$tree" "$file" >/dev/null
+  (cd "$out" && sha256sum "$(basename "$file")" > "$(basename "$file").sha256")
+done

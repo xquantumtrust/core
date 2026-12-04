@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+[ "$#" -eq 3 ] || { echo 'usage: install-pilot TAG EXPECTED_COMMIT DOWNLOAD_DIRECTORY' >&2; exit 2; }
+tag=$1
+revision=$2
+printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+-pilot\.[0-9]+$'
+printf '%s\n' "$revision" | grep -Eq '^[a-f0-9]{40}$'
+arch=$(dpkg --print-architecture)
+case "$arch" in amd64|arm64) ;; *) echo "unsupported architecture" >&2; exit 2 ;; esac
+cd "$3"
+package="quantumtrust-$tag-linux-$arch.deb"
+gh attestation verify "$package" --bundle "$package.sigstore.json" --repo xquantumtrust/core \
+  --signer-workflow xquantumtrust/core/.github/workflows/pilot-release.yml \
+  --source-ref "refs/tags/$tag" --source-digest "$revision" --deny-self-hosted-runners
+sha256sum --check "$package.sha256"
+dpkg -i "./$package"

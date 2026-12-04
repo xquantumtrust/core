@@ -1,0 +1,58 @@
+#!/bin/sh
+set -eu
+[ "$#" -eq 3 ] && [ "${QT_ISOLATED_PACKAGE_TEST:-}" = 1 ] && [ "$(id -u)" = 0 ] || { echo 'isolated Linux package test required' >&2; exit 2; }
+old=$1
+new=$2
+fixture=$3
+scratch=$(mktemp -d)
+service_pid=
+fixture_pid=
+cleanup() {
+  if [ -d /run/systemd/system ]; then systemctl stop quantumtrust-agent || true; fi
+  if [ -n "$service_pid" ]; then kill "$service_pid" 2>/dev/null || true; fi
+  if [ -n "$fixture_pid" ]; then kill "$fixture_pid" 2>/dev/null || true; fi
+  rm -rf "$scratch"
+}
+trap cleanup EXIT
+dpkg -i "$old" >/dev/null
+"$fixture" "$scratch" &
+fixture_pid=$!
+for i in $(seq 1 50); do [ -s "$scratch/endpoint" ] && break; sleep .1; done
+endpoint=$(cat "$scratch/endpoint")
+install -m 0644 "$scratch/ca.pem" /etc/quantumtrust/server.pem
+install -m 0644 "$scratch/ca.pem" /etc/quantumtrust/agent-issuer.pem
+install -d -m 0750 -o root -g quantumtrust-agent /run/quantumtrust
+install -m 0640 -o root -g quantumtrust-agent "$scratch/token" /run/quantumtrust/enrollment
+printf 'QT_SERVER=%s\n' "$endpoint" > /etc/quantumtrust/agent.env
+start() {
+  if [ -d /run/systemd/system ]; then systemctl restart quantumtrust-agent; systemctl is-active --quiet quantumtrust-agent
+  else
+    runuser -u quantumtrust-agent -- /usr/bin/qt-agent run --server "$endpoint" --state /var/lib/quantumtrust --server-ca /etc/quantumtrust/server.pem --identity-ca /etc/quantumtrust/agent-issuer.pem --token-file /run/quantumtrust/enrollment &
+    service_pid=$!
+  fi
+  for i in $(seq 1 80); do [ -s "$scratch/heartbeat" ] && break; sleep .1; done
+  test -s "$scratch/heartbeat"
+}
+stop() {
+  if [ -d /run/systemd/system ]; then systemctl stop quantumtrust-agent
+  else kill "$service_pid"; wait "$service_pid" || true; service_pid=; fi
+}
+start
+identity=$(cat "$scratch/heartbeat")
+stop
+rm /run/quantumtrust/enrollment
+runuser -u quantumtrust-agent -- qt-agent prepare-service --state /var/lib/quantumtrust --id 88888888-2222-4000-8000-000000000271 --name service.qt.test >/dev/null
+find /var/lib/quantumtrust -type f -name '*.json' -exec sha256sum '{}' + > "$scratch/before"
+grep -q 'identity/state.json' "$scratch/before"
+grep -q '/pending.json' "$scratch/before"
+test "$(stat -c '%a/%U' /var/lib/quantumtrust)" = 700/quantumtrust-agent
+test "$(stat -c '%a/%U' /var/lib/quantumtrust/identity/state.json)" = 600/quantumtrust-agent
+for package in "$new" "$old"; do
+  rm "$scratch/heartbeat"
+  dpkg -i "$package" >/dev/null
+  sha256sum --check "$scratch/before" >/dev/null
+  start; test "$(cat "$scratch/heartbeat")" = "$identity"; stop
+  qt version
+  qt-agent version
+done
+echo 'Authenticated service started under its dedicated user; upgrade and downgrade preserved the same identity and pending order.'
