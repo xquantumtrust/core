@@ -210,6 +210,18 @@ func OpenAgent(ctx context.Context, cfg AgentConfig, token func() (string, error
 }
 func (c *AgentClient) Close()     { c.http.CloseIdleConnections() }
 func (c *AgentClient) ID() string { return c.state.Identity.AgentID }
+
+// Order submits a service CSR over the enrolled mTLS connection.
+func (c *AgentClient) Order(ctx context.Context, request protocol.AgentMessage) (protocol.AgentMessage, error) {
+	if request.Kind != "service-csr" {
+		return protocol.AgentMessage{}, errors.New("service CSR required")
+	}
+	result, err := c.post(ctx, "/v1/agents/service-orders", "", request)
+	if err == nil && (result.Kind != "service-certificate" || result.ServiceID != request.ServiceID) {
+		return result, errors.New("unexpected service receipt")
+	}
+	return result, err
+}
 func (c *AgentClient) Heartbeat(ctx context.Context, requestID, version string) error {
 	end, err := time.Parse(time.RFC3339, c.state.Identity.ExpiresAt)
 	if err != nil || !c.config.Now().Before(end) {
