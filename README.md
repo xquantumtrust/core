@@ -22,3 +22,5 @@ The TLS experiment uses disposable Linux containers. See [the experiment](docs/t
 | `tests`, `scripts`, `docs` | Repeatable scenarios, tools and measured evidence |
 
 Each component appears when implemented. Core builds as an independent Go module. Developers with access to both repositories can clone them as sibling directories and copy `docs/quantumtrust.code-workspace` into their common parent.
+
+Go applications can [record their own HTTPS requests](docs/application-observations.md) to compare the connection before and after a certificate change.
