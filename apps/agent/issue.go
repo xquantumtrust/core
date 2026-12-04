@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"github.com/xquantumtrust/core/integrations"
 	certificates "github.com/xquantumtrust/core/packages/certificate-manager"
 	provider "github.com/xquantumtrust/core/packages/crypto-provider"
 	"github.com/xquantumtrust/core/packages/sdk"
@@ -21,11 +22,23 @@ func issueService(args []string) error {
 	service := f.String("service-ca", "", "trusted service CA bundle")
 	id := f.String("id", "", "assigned service UUID")
 	name := f.String("name", "", "assigned service DNS name")
+	target := integrations.ReloadTarget{}
+	f.StringVar(&target.Profile, "reload", "", "configured nginx, apache or docker service")
+	f.StringVar(&target.Address, "health-address", "", "local TLS endpoint (IP:port)")
+	f.StringVar(&target.Config, "service-config", "", "absolute nginx or apache configuration path")
+	f.StringVar(&target.Container, "container", "", "managed Docker container")
 	if err := f.Parse(args); err != nil {
 		return err
 	}
 	if f.NArg() != 0 {
 		return fmt.Errorf("unexpected argument")
+	}
+	managed := target != (integrations.ReloadTarget{})
+	if managed {
+		target.TrustFile = *service
+		if err := target.Validate(); err != nil {
+			return err
+		}
 	}
 	sr, err := roots(*trust)
 	if err != nil {
@@ -54,7 +67,12 @@ func issueService(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := certificates.InstallIssued(ctx, *state, issued, cr, time.Now()); err != nil {
+	if managed {
+		err = certificates.ActivateIssued(ctx, *state, issued, cr, time.Now(), target)
+	} else {
+		err = certificates.InstallIssued(ctx, *state, issued, cr, time.Now())
+	}
+	if err != nil {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]string{"agentId": agent.ID(), "serviceId": *id, "requestId": m.RequestID, "serial": issued.Serial})

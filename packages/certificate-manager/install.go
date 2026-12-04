@@ -79,6 +79,18 @@ func directorySync(path string) error {
 
 // InstallIssued checks the receipt against the durable order and publishes both files together.
 func InstallIssued(ctx context.Context, root string, result protocol.AgentMessage, roots *x509.CertPool, now time.Time) error {
+	return install(ctx, root, result, roots, now, nil)
+}
+
+// ActivateIssued verifies the live peer after reload and restores the previous generation on failure.
+func ActivateIssued(ctx context.Context, root string, result protocol.AgentMessage, roots *x509.CertPool, now time.Time, target Target) error {
+	if target == nil {
+		return errors.New("service reload target required")
+	}
+	return install(ctx, root, result, roots, now, target)
+}
+
+func install(ctx context.Context, root string, result protocol.AgentMessage, roots *x509.CertPool, now time.Time, target Target) error {
 	if result.Kind != "service-certificate" || !protocol.ValidID(result.ServiceID) || !protocol.ValidID(result.RequestID) {
 		return errors.New("invalid service receipt")
 	}
@@ -89,6 +101,9 @@ func InstallIssued(ctx context.Context, root string, result protocol.AgentMessag
 		return errors.New("service state lock unavailable")
 	}
 	defer lock.Unlock()
+	if err := recoverActivation(ctx, dir, roots, target); err != nil {
+		return err
+	}
 	s, err := readState(filepath.Join(dir, "pending.json"))
 	if err != nil {
 		return err
@@ -140,20 +155,5 @@ func InstallIssued(ctx context.Context, root string, result protocol.AgentMessag
 			}
 		}
 	}
-	current := filepath.Join(dir, "current")
-	if target, err := os.Readlink(current); err == nil && target == generation {
-		return nil
-	}
-	pending := filepath.Join(dir, ".current-"+result.RequestID)
-	if err := os.Remove(pending); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	if err := os.Symlink(generation, pending); err != nil {
-		return err
-	}
-	defer os.Remove(pending)
-	if err := os.Rename(pending, current); err != nil {
-		return err
-	}
-	return directorySync(dir)
+	return activate(ctx, dir, generation, s.Name, result.Serial, roots, target)
 }
