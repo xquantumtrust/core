@@ -74,7 +74,7 @@ func serviceCommand(command string, args []string) error {
 	}
 	defer agent.Close()
 	if renewing {
-		renewal := certificates.Renewal{Root: *state, ServiceID: *id, Name: *name, Roots: cr, Target: target, Orders: agent}
+		renewal := certificates.Renewal{Root: *state, ServiceID: *id, Name: *name, Roots: cr, Target: target, Orders: agent, Reporter: agent}
 		for {
 			step, end := context.WithTimeout(parent, 20*time.Second)
 			status, err := renewal.Step(step)
